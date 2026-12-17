@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -44,15 +45,21 @@ internal sealed class TrayApp : ApplicationContext
     readonly HistoryStore history;
     readonly NotifyIcon tray;
     readonly Gallery gallery;
+    readonly FloatingButton floating;
     readonly ClipboardListener listener;
     readonly ContextMenuStrip menu;
 
     internal TrayApp(HistoryStore history)
     {
         this.history = history;
-        gallery = new Gallery(CopyImage, Capture);
+        gallery = new Gallery(CopyImage, Capture, Pin);
         menu = new ContextMenuStrip();
         menu.Items.Add("打开暂存盒", null, (sender, args) => Open());
+        var showButton = new ToolStripMenuItem("显示悬浮按钮") { CheckOnClick = true, Checked = true };
+        floating = new FloatingButton(Open, () => showButton.Checked = false);
+        showButton.CheckedChanged += (sender, args) => floating.Visible = showButton.Checked;
+        menu.Items.Add(showButton);
+        floating.ContextMenuStrip = menu;
         menu.Items.Add("截取屏幕", null, (sender, args) => Capture());
         var pause = new ToolStripMenuItem("暂停收图") { CheckOnClick = true };
         pause.CheckedChanged += (sender, args) =>
@@ -80,6 +87,7 @@ internal sealed class TrayApp : ApplicationContext
                 if (args.Button == MouseButtons.Left) Open();
             };
             tray.Visible = true;
+            floating.Show();
             Open();
         }
         catch
@@ -126,6 +134,21 @@ internal sealed class TrayApp : ApplicationContext
         catch (Exception error) when (IsStorageError(error))
         {
             Report("保存失败，请检查磁盘空间与目录权限。");
+        }
+    }
+
+    void Pin(string path)
+    {
+        try
+        {
+            using var source = new Bitmap(path);
+            var note = new StickyNote(source);
+            note.Show();
+            gallery.Hide();
+        }
+        catch (Exception error) when (IsStorageError(error))
+        {
+            gallery.SetStatus("无法打开贴图，请重新选择图片。");
         }
     }
 
@@ -177,6 +200,8 @@ internal sealed class TrayApp : ApplicationContext
         if (disposing)
         {
             if (listener != null) listener.Dispose();
+            floating?.Dispose();
+            foreach (var note in Application.OpenForms.OfType<StickyNote>().ToArray()) note.Dispose();
             if (tray != null)
             {
                 tray.Visible = false;
@@ -189,4 +214,3 @@ internal sealed class TrayApp : ApplicationContext
         base.Dispose(disposing);
     }
 }
-
